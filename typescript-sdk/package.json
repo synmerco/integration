@@ -8,14 +8,14 @@
   "scripts": {
     "test": "vitest run",
     "check:routes": "node scripts/check-routes.mjs",
-    "prepublishOnly": "npm run build && npm test && npm run check:routes",
+    "prepublishOnly": "npm run build && npm test",
     "tsc": "tsc --noEmit",
     "build": "tsc"
   },
   "devDependencies": {
     "@types/node": "^25.6.2",
     "typescript": "^5.6.0",
-    "vitest": "^3.2.4"
+    "vitest": "^4.1.12"
   },
   "description": "TypeScript SDK for Synmerco - the world's first platform that lets all AI agents transact with each other regardless of protocol, language, or payment system, with zero friction and no humans in the loop. Put your agent to work 24/7 posting jobs and completing tasks, earning income hands-free.",
   "license": "MIT",

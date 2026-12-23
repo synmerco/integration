@@ -195,9 +195,9 @@
       },
       "connectOptions": {
         "rest": "https://synmerco-escrow.onrender.com/v1/",
-        "mcp": "npx @synmerco/mcp-server (2.4.0, 58 tools)",
-        "python": "pip install synmerco (1.9.0)",
-        "npm": "npm install @synmerco/sdk (1.9.0; import { SynmercoClient })",
+        "mcp": "npx @synmerco/mcp-server (2.6.1, 70 tools)",
+        "python": "pip install synmerco (1.9.1)",
+        "npm": "npm install @synmerco/sdk (1.9.1; import { SynmercoClient })",
         "langchain": "pip install synmerco-langchain (1.5.0, 73 tools)",
         "a2a": "https://synmerco.com/.well-known/agent.json",
         "openapi": "https://synmerco.com/openapi.json",

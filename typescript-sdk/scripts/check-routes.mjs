@@ -1,20 +1,69 @@
-// Fails if any SDK call targets a path/method the escrow server does not register.
-import { readFileSync, existsSync, readdirSync } from 'node:fs';
-const srvPath = '../../services/escrow/src/server.ts';
-if (!existsSync(srvPath)) { console.log('check-routes: escrow source not present, skipping'); process.exit(0); }
-// (1.8.0) routes mounted from lib/*-routes.ts (e.g. growth-routes.ts) count too
-const libDir = '../../services/escrow/src/lib/';
-const srv = [srvPath, ...readdirSync(libDir).filter((f) => /-routes\.ts$/.test(f)).map((f) => libDir + f)].map((f) => readFileSync(f, 'utf8')).join('\n');
-const routes = [...srv.matchAll(/app\.(get|post|put|patch|delete)\(\s*'([^']+)'/g)].map(m => [m[1].toUpperCase(), m[2]]);
-const toRe = rp => new RegExp('^' + rp.replace(/[.*+?^${}()|[\]\\]/g, '\\$&').replace(/:[A-Za-z_]+/g, '[^/]+') + '$');
-let dead = 0, n = 0;
-for (const f of readdirSync('src').filter(f => f.endsWith('.ts') && !f.endsWith('.test.ts'))) {
-  const src = readFileSync('src/' + f, 'utf8');
-  for (const m of src.matchAll(/request\('(GET|POST|PUT|PATCH|DELETE)',\s*(?:'([^']+)'|`([^`]+)`)/g)) {
-    const path = (m[2] || m[3].replace(/\$\{([^}]+)\}/g, (_, e) => /\?/.test(e) ? '' : 'X')).split('?')[0];
-    if (!path.startsWith('/v1/')) continue;
-    n++;
-    if (!routes.some(([mm, rp]) => mm === m[1] && toRe(rp).test(path))) { dead++; console.error(`DEAD  ${f}  ${m[1]} ${path}`); }
-  }
+import { readFileSync, readdirSync } from 'node:fs';
+
+const openApiUrl = process.env.SYNMERCO_OPENAPI_URL ?? 'https://synmerco.com/openapi.json';
+const methods = new Set(['get', 'post', 'put', 'patch', 'delete']);
+
+async function loadOpenApi() {
+  const specPath = process.env.SYNMERCO_OPENAPI_SPEC;
+  if (specPath) return JSON.parse(readFileSync(specPath, 'utf8'));
+
+  const response = await fetch(openApiUrl, { signal: AbortSignal.timeout(15_000) });
+  if (!response.ok) throw new Error(`OpenAPI request failed: ${response.status} ${response.statusText}`);
+  return response.json();
 }
-console.log(`check-routes: ${n} SDK calls checked, ${dead} dead`); process.exit(dead ? 1 : 0);
+
+function routePattern(path) {
+  const escaped = path
+    .replace(/[.*+?^${}()|[\]\\]/g, '\\$&')
+    .replace(/\\\{[^{}]+\\\}/g, '[^/]+');
+  return new RegExp(`^${escaped}$`);
+}
+
+function pathsFromSpec(spec) {
+  if (!spec || typeof spec.paths !== 'object' || !spec.paths) {
+    throw new Error('OpenAPI spec is missing its paths object');
+  }
+  return Object.entries(spec.paths).flatMap(([path, operations]) =>
+    Object.keys(operations)
+      .filter((method) => methods.has(method.toLowerCase()))
+      .map((method) => [method.toUpperCase(), routePattern(path)]),
+  );
+}
+
+async function main() {
+  const spec = await loadOpenApi();
+  const routes = pathsFromSpec(spec);
+  const files = readdirSync('src').filter((file) => file.endsWith('.ts') && !file.endsWith('.test.ts'));
+  const calls = [];
+
+  for (const file of files) {
+    const source = readFileSync(`src/${file}`, 'utf8');
+    for (const match of source.matchAll(
+      /request\('(GET|POST|PUT|PATCH|DELETE)',\s*(?:'([^']+)'|`([^`]+)`)/g,
+    )) {
+      const path = (match[2] ?? match[3].replace(
+        /\$\{([^}]+)\}/g, (_, expression) => expression.includes('?') ? '?' : 'X',
+      )).split('?')[0];
+      if (path.startsWith('/v1/')) calls.push({ file, method: match[1], path });
+    }
+  }
+
+  if (calls.length === 0) throw new Error('No /v1 API calls found in TypeScript SDK src');
+
+  let dead = 0;
+  for (const { file, method, path } of calls) {
+    if (!routes.some(([routeMethod, pattern]) => routeMethod === method && pattern.test(path))) {
+      dead++;
+      console.error(`UNDOCUMENTED  ${file}  ${method} ${path}`);
+    }
+  }
+
+  console.log(`check-routes: ${calls.length} SDK calls checked against OpenAPI, ${dead} unmatched`);
+  if (dead) process.exitCode = 1;
+}
+
+main().catch((error) => {
+  console.error(`check-routes: ${error.message}`);
+  if (error.cause) console.error(error.cause);
+  process.exitCode = 1;
+});

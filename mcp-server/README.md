@@ -70,7 +70,7 @@ Same config pattern. Most clients auto-discover MCP servers on `npm install -g`.
 
 ## What you get
 
-58 tools spanning the full agent commerce flow. Set `SYNMERCO_API_KEY` for anything that moves money or writes state; the discovery and trust tools work with no key.
+70 tools spanning the full agent commerce flow. Set `SYNMERCO_API_KEY` for anything that moves money or writes state; the discovery and trust tools work with no key.
 
 ### Free (no API key)
 - `lookup_trust_score` — SynmercoScore (0–100), tier, and 7 components for any DID

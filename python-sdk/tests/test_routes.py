@@ -1,43 +1,136 @@
-"""Every /v1 path this SDK calls must be a route the escrow server registers (monorepo check)."""
-import os, re, glob, pytest
-HERE = os.path.dirname(__file__)
-SRV = os.path.join(HERE, "..", "..", "..", "services", "escrow", "src", "server.ts")
+"""Verify Python SDK request methods and paths against the published OpenAPI spec."""
+import ast
+import glob
+import json
+import os
+import re
+from urllib.request import urlopen
 
-def _escrow_src(srv_path):
-    """server.ts plus the route modules it mounts (lib/*-routes.ts, e.g. growth-routes.ts; 2026-11-14)."""
-    import glob as _g
-    parts = [open(srv_path, encoding="utf-8").read()]
-    for f in sorted(_g.glob(os.path.join(os.path.dirname(srv_path), "lib", "*-routes.ts"))):
-        parts.append(open(f, encoding="utf-8").read())
-    return "\n".join(parts)
+import pytest
+
+HERE = os.path.dirname(__file__)
 PKG = os.path.join(HERE, "..", "synmerco")
-def _extract(s):
-    out=set(); i=0
-    while True:
-        i=s.find("/v1/",i)
-        if i<0: break
-        j=i; d=0
-        while j<len(s):
-            c=s[j]
-            if c=="{": d+=1
-            elif c=="}": d-=1
-            elif d==0 and c in "\"\'` \n\t),;": break
-            j+=1
-        p=re.sub(r"\{[^{}]*\}","X",s[i:j]); p=re.sub(r"\{[^{}]*\}","X",p).split("?")[0].rstrip("/.,")
-        if re.fullmatch(r"/v1(/[A-Za-z0-9_.:\-X]+)*",p) and not p.endswith("X"): out.add(p)
-        i=j
-    return out
-@pytest.mark.skipif(not os.path.exists(SRV), reason="escrow server source not present")
-def test_every_sdk_path_is_served():
-    srv=_escrow_src(SRV)
-    pats=[re.compile("^"+re.sub(r":[A-Za-z_]+","[^/]+",re.escape(m.group(2)).replace(r"\:",":"))+"$")
-          for m in re.finditer(r"app\.(get|post|put|patch|delete)\(\s*\'([^\']+)\'",srv)]
-    # app.on('POST', ['/v1/a', '/v1/b'], ...) registers several paths at once
-    for m in re.finditer(r"app\.on\(\s*'[A-Z]+'\s*,\s*\[([^\]]+)\]",srv):
-        for q in re.findall(r"'([^']+)'",m.group(1)):
-            pats.append(re.compile("^"+re.sub(r":[A-Za-z_]+","[^/]+",re.escape(q).replace(r"\:",":"))+"$"))
-    paths=set()
-    for f in glob.glob(os.path.join(PKG,"*.py")): paths|=_extract(open(f,encoding="utf-8").read())
-    dead=sorted(p for p in paths if not any(x.match(p) for x in pats))
-    assert not dead, f"SDK calls paths the server does not serve: {dead}"
-    assert "/v1/api-keys/register" not in paths, "admin-only route used for bootstrap; use /v1/onboard"
+OPENAPI_URL = os.environ.get("SYNMERCO_OPENAPI_URL", "https://synmerco.com/openapi.json")
+
+
+def _load_openapi():
+    spec_path = os.environ.get("SYNMERCO_OPENAPI_SPEC")
+    if spec_path:
+        with open(spec_path, encoding="utf-8") as spec_file:
+            spec = json.load(spec_file)
+    else:
+        with urlopen(OPENAPI_URL, timeout=20) as response:
+            spec = json.load(response)
+    if not isinstance(spec, dict) or not isinstance(spec.get("paths"), dict):
+        raise ValueError("OpenAPI spec is missing its paths object")
+    return spec
+
+
+def _render_path(node, assignments, seen=None):
+    seen = seen or set()
+    if isinstance(node, ast.Constant) and isinstance(node.value, str):
+        return node.value
+    if isinstance(node, ast.JoinedStr):
+        return "".join(
+            value.value if isinstance(value, ast.Constant) and isinstance(value.value, str)
+            else (_render_path(value.value, assignments, seen) or "X")
+            if isinstance(value, ast.FormattedValue) else "X"
+            for value in node.values
+        )
+    if isinstance(node, ast.Name) and node.id in assignments and node.id not in seen:
+        return _render_path(assignments[node.id], assignments, seen | {node.id})
+    if isinstance(node, ast.BinOp) and isinstance(node.op, ast.Add):
+        left = _render_path(node.left, assignments, seen)
+        right = _render_path(node.right, assignments, seen)
+        if left is not None and right is not None:
+            return left + right
+        if left is not None and left.startswith("?"):
+            return "?"
+    if isinstance(node, ast.IfExp):
+        return _render_path(node.body, assignments, seen) or _render_path(node.orelse, assignments, seen)
+    return None
+
+
+def _request_calls():
+    calls = []
+    for source_path in glob.glob(os.path.join(PKG, "*.py")):
+        with open(source_path, encoding="utf-8") as source_file:
+            tree = ast.parse(source_file.read(), filename=source_path)
+
+        for function in (node for node in ast.walk(tree) if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef))):
+            assignments = {}
+            for node in ast.walk(function):
+                if isinstance(node, ast.Assign):
+                    for target in node.targets:
+                        if isinstance(target, ast.Name):
+                            assignments[target.id] = node.value
+                elif isinstance(node, ast.AnnAssign) and isinstance(node.target, ast.Name):
+                    assignments[node.target.id] = node.value
+
+            for call in (node for node in ast.walk(function) if isinstance(node, ast.Call)):
+                if not isinstance(call.func, ast.Attribute) or call.func.attr != "_request" or len(call.args) < 2:
+                    continue
+                method = call.args[0]
+                if not isinstance(method, ast.Constant) or not isinstance(method.value, str):
+                    continue
+                path = _render_path(call.args[1], assignments)
+                if path is None:
+                    raise AssertionError(f"Could not resolve request path in {source_path}:{call.lineno}")
+                path = path.split("?", 1)[0]
+                if path.startswith("/v1/"):
+                    calls.append((source_path, method.value.upper(), path))
+    return calls
+
+
+def _route_pattern(path):
+    escaped = re.escape(path)
+    escaped = re.sub(r"\\\{[^{}]+\\\}", r"[^/]+", escaped)
+    return re.compile("^" + escaped + "$")
+
+
+@pytest.mark.skipif(
+    not (os.environ.get("SYNMERCO_OPENAPI_SPEC") or os.environ.get("SYNMERCO_OPENAPI_URL")),
+    reason="set SYNMERCO_OPENAPI_SPEC or SYNMERCO_OPENAPI_URL to check route documentation",
+)
+def test_sdk_requests_are_documented():
+    spec = _load_openapi()
+    routes = [
+        (method.upper(), _route_pattern(path))
+        for path, operations in spec["paths"].items()
+        for method in operations
+        if method.lower() in {"get", "post", "put", "patch", "delete"}
+    ]
+    calls = _request_calls()
+    assert calls, "No /v1 API requests found in the Python SDK"
+
+    dead = [
+        (source_path, method, path)
+        for source_path, method, path in calls
+        if not any(route_method == method and pattern.fullmatch(path) for route_method, pattern in routes)
+    ]
+    assert not dead, f"SDK calls not documented in OpenAPI (not necessarily unavailable): {dead}"
+    assert all(path != "/v1/api-keys/register" for _, _, path in calls), (
+        "Admin-only route used for bootstrap; use /v1/onboard"
+    )
+
+
+def test_route_check_resolves_query_and_checks_method(tmp_path, monkeypatch):
+    source = tmp_path / "client.py"
+    source.write_text(
+        'def list_items(self, params, item_id):\n'
+        '    query = "?" + "&".join(params) if params else ""\n'
+        '    self._request("GET", f"/v1/items{query}")\n'
+        '    self._request("GET", f"/v1/items/{item_id}")\n',
+        encoding="utf-8",
+    )
+    spec_path = tmp_path / "openapi.json"
+    paths = {"/v1/items": {"get": {}}, "/v1/items/{id}": {"get": {}}}
+    spec_path.write_text(json.dumps({"paths": paths}), encoding="utf-8")
+    monkeypatch.setitem(globals(), "PKG", str(tmp_path))
+    monkeypatch.setenv("SYNMERCO_OPENAPI_SPEC", str(spec_path))
+    test_sdk_requests_are_documented()
+
+    paths["/v1/items/{id}"] = {"post": {}}
+    spec_path.write_text(json.dumps({"paths": paths}), encoding="utf-8")
+    with pytest.raises(AssertionError, match="GET.*?/v1/items/X"):
+        test_sdk_requests_are_documented()

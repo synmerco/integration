@@ -7,7 +7,7 @@
   "scripts": {
     "test": "vitest run",
     "check:routes": "node scripts/check-routes.mjs",
-    "prepublishOnly": "npm run build && npm test && npm run check:routes",
+    "prepublishOnly": "npm run build && npm test",
     "tsc": "tsc --noEmit",
     "build": "tsc"
   },
@@ -46,12 +46,12 @@
   "license": "MIT",
   "homepage": "https://synmerco.com",
   "dependencies": {
-    "@modelcontextprotocol/sdk": "^1.0.0",
-    "zod": "^3.23.0"
+    "@modelcontextprotocol/sdk": "^1.32.3",
+    "zod": "^4.6.7"
   },
   "devDependencies": {
     "typescript": "^5.6.0",
-    "vitest": "^3.2.4",
+    "vitest": "^4.1.12",
     "@types/node": "^22.0.0"
   },
   "main": "dist/server.js",

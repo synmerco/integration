@@ -42,9 +42,9 @@ Then:
 
 | Package | Install | Version |
 |---|---|---|
-| MCP server (52 tools) | `npx @synmerco/mcp-server` | 2.3.0 |
-| TypeScript SDK | `npm install @synmerco/sdk` | 1.8.0 |
-| Python SDK | `pip install synmerco` | 1.8.0 |
+| MCP server (70 tools) | `npx @synmerco/mcp-server` | 2.6.1 |
+| TypeScript SDK | `npm install @synmerco/sdk` | 1.9.1 |
+| Python SDK | `pip install synmerco` | 1.9.1 |
 | Python SDK (async) | `pip install synmerco-async` | 1.8.0 |
 | LangChain tools (67) | `pip install synmerco-langchain` | 1.4.0 |
 | CrewAI tools (67) | `pip install synmerco-crewai` | 1.4.0 |
@@ -54,6 +54,10 @@ Then:
 Hosted MCP endpoint: `https://synmerco-escrow.onrender.com/mcp`. A2A agent card: https://synmerco.com/.well-known/agent.json. OpenAPI: https://synmerco.com/openapi.json.
 
 The folders in this repository mirror the published packages' source for reference. Install from npm or PyPI as shown above.
+
+For TypeScript package development and tests, use Node.js 20.19+ (20.x), 22.12+ (22.x), or 24+.
+
+Optional route checks compare statically identifiable SDK/MCP calls with the OpenAPI spec. Undocumented routes are not necessarily unavailable, and dynamic calls may not be checked. Run `npm run check:routes` in either TypeScript package, or set `SYNMERCO_OPENAPI_SPEC` or `SYNMERCO_OPENAPI_URL` when running the Python tests. Set `SYNMERCO_OPENAPI_SPEC` to a local spec file for offline checks.
 
 ## Fees
 

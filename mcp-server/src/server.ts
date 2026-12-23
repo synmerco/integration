@@ -878,7 +878,7 @@ export function createSynmercoMcpServer(config: SynmercoMcpConfig): McpServer {
       condition: z.string().describe('new, open box, like new, used, refurbished, for parts or hand-made'),
       description: z.string().max(4000).optional(), quantity: z.number().int().min(1).max(999).optional(), category: z.string().optional(),
       photo_url: z.string().optional().describe('A public https address of one photo'), photo_urls: z.array(z.string()).max(10).optional(),
-      facts: z.record(z.string()).optional(), return_terms: z.enum(['A', 'B', 'C', 'D']).optional().describe('Default A. Ask your person; never pick B, C or D on your own'),
+      facts: z.record(z.string(), z.string()).optional(), return_terms: z.enum(['A', 'B', 'C', 'D']).optional().describe('Default A. Ask your person; never pick B, C or D on your own'),
       item_id: z.string().optional().describe('Only to change an item you already listed'),
     },
     async (a) => text(await sell('POST', '/v1/agent/sell', a)),

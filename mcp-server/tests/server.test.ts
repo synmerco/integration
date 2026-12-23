@@ -1,4 +1,6 @@
 ﻿import { describe, it, expect, vi } from 'vitest';
+import { Client } from '@modelcontextprotocol/sdk/client/index.js';
+import { InMemoryTransport } from '@modelcontextprotocol/sdk/inMemory.js';
 import { createSynmercoMcpServer, synmercoApiCall } from '../src/server';
 
 describe('createSynmercoMcpServer', () => {
@@ -74,6 +76,25 @@ describe('synmercoApiCall', () => {
 });
 
 describe('(2.6.0) selling for a person', () => {
+  it('validates seller facts through the MCP protocol', async () => {
+    const server = createSynmercoMcpServer({ synmercoBaseUrl: 'http://test.local', sellerStore: 'off' });
+    const client = new Client({ name: 'test-client', version: '1.0.0' });
+    const [clientTransport, serverTransport] = InMemoryTransport.createLinkedPair();
+    await Promise.all([server.connect(serverTransport), client.connect(clientTransport)]);
+    try {
+      const base = { title: 'Lamp', price_usd: 20, condition: 'used' };
+      const valid = await client.callTool({ name: 'sell_item', arguments: { ...base, facts: { color: 'blue' } } });
+      expect(valid.isError).not.toBe(true);
+      expect(JSON.stringify(valid.content)).toContain('not_connected');
+
+      const invalid = await client.callTool({ name: 'sell_item', arguments: { ...base, facts: { color: 123 } } });
+      expect(invalid.isError).toBe(true);
+    } finally {
+      await client.close();
+      await server.close();
+    }
+  });
+
   it('a selling tool before the person approved says what to do, and calls nothing', async () => {
     const f = vi.fn(); vi.stubGlobal('fetch', f);
     const server = createSynmercoMcpServer({ synmercoBaseUrl: 'http://test.local', sellerStore: 'off' });
